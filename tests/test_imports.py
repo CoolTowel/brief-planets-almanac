@@ -38,6 +38,8 @@ import almanac.moon_symbol
 import almanac.render
 import almanac.cli
 import almanac.gui
+import almanac.label_editor
+import almanac.label_layout
 import main
 '''
             result = subprocess.run([sys.executable, '-B', '-c', code],

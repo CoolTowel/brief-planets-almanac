@@ -1,4 +1,4 @@
-"""Moon symbols migrated from the root implementation without changing geometry."""
+"""Draw north-up moon symbols on the almanac's descending date axis."""
 import numpy as np
 from astropy.coordinates import position_angle
 from ._vendor.astronomy import (
@@ -186,6 +186,8 @@ def draw_moon_symbol(ax,
         vectors = vectors.T
         vectors = np.dot(M_rotation, vectors)
         vectors = np.dot(M_zoom, vectors)
+        # Celestial north is up on the page, while night rows increase downward.
+        vectors[1] *= -1
         vectors[0] += hour
         vectors[1] += day
         return vectors.T

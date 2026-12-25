@@ -10,20 +10,24 @@ from matplotlib.transforms import Affine2D, Bbox, IdentityTransform
 DATE_RAISE_POINTS = 2
 DATE_CLEARANCE_POINTS = 1
 RULE_CLEARANCE_POINTS = 0.35
+DATE_MAX_VERTICAL_ADJUSTMENT_POINTS = 3
 
 
 class DateLayout(Artist):
     """Lay out existing date artists before calendar rules and text are drawn.
 
     ``dates`` is a sequence of (Text, day index, side), where side is -1/1.
-    ``rules`` contains horizontal Line2D artists; ``moons`` contains groups of
-    patches for already drawn full moons only. ``bounds`` is an N×3 array of
+    ``rules`` contains horizontal Line2D artists; ``moons`` is retained for
+    caller compatibility but no longer used for avoidance. ``bounds`` is an N×3 array of
     (day, sunset hour, sunrise hour); ``month_width`` is the date-band width in
-    hours. No astronomy is evaluated here. Each renderer resets base transforms
+    hours. ``month_labels`` optionally supplies the fixed month-glyph boxes.
+    Prefer horizontal avoidance; only when no horizontal gap is clear, try up
+    to 3 pt vertical micro-adjustment without changing the date or weekly row.
+    No astronomy is evaluated here. Each renderer resets base transforms
     so PNG/PDF and repeated draws cannot accumulate shifts.
     """
 
-    def __init__(self, dates, rules, moons, bounds, month_width):
+    def __init__(self, dates, rules, moons, bounds, month_width, *, month_labels=None):
         super().__init__()
         self.dates = [(text, side, text.get_transform()) for text, _, side in dates]
         self.rules = [(line, np.array(line.get_xdata()), np.array(line.get_ydata()))
@@ -31,6 +35,8 @@ class DateLayout(Artist):
         self.moons = moons
         self.bounds = bounds
         self.month_width = month_width
+        self.month_labels = month_labels
+        self.adjustments = []
         self._ink_paths = {}
         self.set_zorder(18)
 
@@ -88,27 +94,47 @@ class DateLayout(Artist):
             return
         scale = renderer.points_to_pixels(1)
         gap = DATE_CLEARANCE_POINTS * scale
-        moon_boxes = np.array([
-            Bbox.union([patch.get_window_extent(renderer) for patch in group]).extents
-            for group in self.moons if group
+        month_boxes = (self.month_labels.month_obstacles(renderer)
+                       if self.month_labels is not None else [])
+        obstacles = np.array([
+            box.padded(0.5 * scale).extents for box in month_boxes
         ]).reshape(-1, 4)
         inverse = self.axes.transData.inverted()
         date_boxes = []
+        self.adjustments = []
         for text, side, base_transform in self.dates:
             raised = base_transform + Affine2D().translate(0, DATE_RAISE_POINTS * scale)
-            text.set_transform(raised)
-            box = self.ink_box(text, renderer)
-            # Constrain the whole glyph box to its curved date band.
-            days = inverse.transform([[box.x0, box.y0], [box.x1, box.y1]])[:, 1]
-            inner = np.interp(days, self.bounds[:, 0], self.bounds[:, 1 if side < 0 else 2])
-            outer = inner + side * self.month_width
-            inner_x = self.axes.transData.transform(np.column_stack((inner, days)))[:, 0]
-            outer_x = self.axes.transData.transform(np.column_stack((outer, days)))[:, 0]
-            left = np.maximum.reduce(np.minimum(inner_x, outer_x)) + gap
-            right = np.minimum.reduce(np.maximum(inner_x, outer_x)) - gap
-            shift = self._shift(box, moon_boxes, left, right, gap)
-            if shift:
-                text.set_transform(raised + Affine2D().translate(shift, 0))
+            best = None
+            vertical_offsets = [0]
+            for offset in np.arange(0.75, DATE_MAX_VERTICAL_ADJUSTMENT_POINTS + 0.01, 0.75):
+                vertical_offsets.extend((offset, -offset))
+            for vertical_offset in vertical_offsets:
+                dy = vertical_offset * scale
+                text.set_transform(raised + Affine2D().translate(0, dy))
+                box = self.ink_box(text, renderer)
+                # Constrain the whole glyph box to its curved date band.
+                days = inverse.transform([[box.x0, box.y0], [box.x1, box.y1]])[:, 1]
+                inner = np.interp(days, self.bounds[:, 0], self.bounds[:, 1 if side < 0 else 2])
+                outer = inner + side * self.month_width
+                inner_x = self.axes.transData.transform(np.column_stack((inner, days)))[:, 0]
+                outer_x = self.axes.transData.transform(np.column_stack((outer, days)))[:, 0]
+                left = np.maximum.reduce(np.minimum(inner_x, outer_x)) + gap
+                right = np.minimum.reduce(np.maximum(inner_x, outer_x)) - gap
+                dx = self._shift(box, obstacles, left, right, gap)
+                candidate = box.translated(dx, 0)
+                widths = np.maximum(0, np.minimum(candidate.x1 + gap, obstacles[:, 2])
+                                    - np.maximum(candidate.x0 - gap, obstacles[:, 0]))
+                heights = np.maximum(0, np.minimum(candidate.y1 + gap, obstacles[:, 3])
+                                     - np.maximum(candidate.y0 - gap, obstacles[:, 1]))
+                overlap = float((widths * heights).sum() / scale**2)
+                score = (overlap, abs(vertical_offset), abs(dx) / scale)
+                if best is None or score < best[0]:
+                    best = score, dx, dy
+                if overlap == 0:
+                    break
+            _, dx, dy = best
+            text.set_transform(raised + Affine2D().translate(dx, dy))
+            self.adjustments.append((text.get_text(), dx / scale, dy / scale))
             # Font line boxes include substantial empty space above/below the
             # digits. Only actual ink close to a stroke should interrupt it.
             date_boxes.append(self.ink_box(text, renderer).extents)

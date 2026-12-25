@@ -10,7 +10,9 @@ from matplotlib.textpath import TextPath
 from matplotlib.transforms import Affine2D, Bbox
 
 from almanac.calculations import compute_eot
-from almanac.labels import CurveLabel, CurveLabels, split_visible_curve
+from almanac.labels import (
+    TWILIGHT_CLEARANCE_POINTS, CurveLabel, CurveLabels, split_visible_curve,
+)
 from almanac.render import ROOT, RenderOptions, _AlmanacPlot
 from tests.test_render import dataset_fixture
 
@@ -40,6 +42,7 @@ class CurveLabelTests(unittest.TestCase):
                             # Automatic reading may reverse its normal.
                             if np.dot(glyphs[0]._curve_ink.mean(axis=0) - origin, normal) < 0:
                                 normal *= -1
+                        clearances = []
                         for glyph in glyphs:
                             ink = TextPath((0, 0), glyph.get_text(), prop=glyph.get_fontproperties())
                             ink = ink.transformed(Affine2D().scale(scale).rotate_deg(
@@ -47,7 +50,39 @@ class CurveLabelTests(unittest.TestCase):
                             projected = ink.transformed(Affine2D.from_values(
                                 vector[0], normal[0], vector[1], normal[1],
                                 -origin @ vector, -origin @ normal)).get_extents()
-                            self.assertAlmostEqual(projected.y0 / scale - 0.4, 2, places=7)
+                            clearances.append(projected.y0 / scale - 0.4)
+                        self.assertGreaterEqual(min(clearances), 2 - 1e-7)
+                        self.assertAlmostEqual(min(clearances), 2, places=7)
+            finally:
+                figure.clear()
+
+    def test_sparse_glyphs_keep_a_common_typographic_baseline(self):
+        for dpi in (72, 300):
+            figure, artist = self.make_figure(dpi)
+            try:
+                scale = dpi / 72
+                for angle in (0, 35, 90, 145, 215, 270):
+                    vector = np.array([np.cos(np.deg2rad(angle)),
+                                       np.sin(np.deg2rad(angle))])
+                    points = np.array([[200, 200] - 100 * vector,
+                                       [200, 200] + 100 * vector]) * scale
+                    for reverse in (False, True):
+                        for side in (-1, 0, 1):
+                            for word in ("角宿一上中天", "一二三十口日月"):
+                                spec = CurveLabel(word, points, "white", horizontal_side=side)
+                                glyphs = artist._glyphs(figure.canvas.get_renderer(), spec,
+                                                       points[::-1] if reverse else points,
+                                                       100 * scale, 2.2)
+                                self.assertEqual(len(glyphs), len(word))
+                                # In the glyph's own frame a horizontal word
+                                # shares y=baseline; vertical cells share x-centre.
+                                rotation = glyphs[0].get_rotation()
+                                local = Affine2D().rotate_deg(-rotation).transform(
+                                    [g.get_position() for g in glyphs]) / scale
+                                vertical = min(angle % 180, 180 - angle % 180) >= 60
+                                np.testing.assert_allclose(local[:, 0 if vertical else 1],
+                                                           local[0, 0 if vertical else 1],
+                                                           atol=1e-9, rtol=0)
             finally:
                 figure.clear()
 
@@ -236,16 +271,84 @@ class CurveLabelTests(unittest.TestCase):
         finally:
             figure.clear()
 
+    def test_outer_planet_label_keeps_twilight_clearance_at_both_dpis(self):
+        from matplotlib.path import Path
+
+        for dpi in (72, 300):
+            figure, artist = self.make_figure(dpi)
+            try:
+                artist.labels = [CurveLabel(
+                    "木星没", np.array([[-4, 30], [-4, 335]]), "purple",
+                    repeat=False, planet=True, avoid_twilight=True,
+                )]
+                # A long horizontal boundary makes a deliberately crowded middle.
+                boundary = np.array([[-6, 183], [-2, 183]])
+                artist.twilight = [boundary]
+                figure.canvas.draw()
+                self.assertEqual(len(artist.placed_labels), 1)
+                path = Path(artist.axes.transData.transform(boundary))
+                for box in artist.placed_labels[0][1]:
+                    self.assertFalse(path.intersects_bbox(
+                        box.padded(TWILIGHT_CLEARANCE_POINTS * dpi / 72), filled=False,
+                    ))
+            finally:
+                figure.clear()
+
+    def test_long_planet_curve_has_three_or_more_separated_labels(self):
+        figure = Figure(figsize=(15, 15), dpi=72)
+        FigureCanvasAgg(figure)
+        try:
+            ax = figure.add_axes((0.1, 0.1, 0.8, 0.8))
+            ax.set_xlim(-8, 8)
+            ax.set_ylim(366, 1)
+            spec = CurveLabel("木星上中天", np.array([[-4, 10], [-4, 355]]),
+                              "purple", planet=True)
+            artist = CurveLabels([spec], ROOT / "fonts/SourceHanSansSC-Regular.otf",
+                                 np.array([[1, -7, 7], [366, -7, 7]]))
+            ax.add_artist(artist)
+            figure.canvas.draw()
+            self.assertGreaterEqual(len(artist.placed_labels), 3)
+            centres = sorted(Bbox.union(boxes).get_points().mean(axis=0)[1]
+                             for _, boxes in artist.placed_labels)
+            self.assertTrue(np.all(np.diff(centres) >= 180))
+        finally:
+            figure.clear()
+
+    def test_actual_moon_patch_size_is_used_for_collision_avoidance(self):
+        from matplotlib.patches import Circle
+
+        figure, artist = self.make_figure(72)
+        try:
+            artist.labels = [CurveLabel("木星没", np.array([[-4, 30], [-4, 335]]),
+                                        "purple", repeat=False, planet=True)]
+            moon = Circle((-4, 183), radius=0.5)
+            artist.axes.add_patch(moon)
+            artist.moon_patch_groups = [(moon,)]
+            figure.canvas.draw()
+            self.assertEqual(len(artist.placed_labels), 1)
+            moon_box = moon.get_window_extent(figure.canvas.get_renderer()).padded(1)
+            self.assertTrue(all(not box.overlaps(moon_box)
+                                for box in artist.placed_labels[0][1]))
+        finally:
+            figure.clear()
+
     def test_star_switch_only_removes_star_plot_calls(self):
         data = dataset_fixture()
         before = {key: table.copy() for key, table in data.tables.items()}
-        for enabled, expected in ((False, 13), (True, 23)):
+        for enabled, expected in ((False, 13), (True, 21)):
             plot = _AlmanacPlot(data, RenderOptions(moon=False, stars=enabled))
             ax = Mock()
             plot.lines(ax)
             self.assertEqual(ax.plot.call_count, expected)
             names = [label.text for label in plot.curve_labels]
-            self.assertEqual(any("天狼" in name for name in names), enabled)
+            for target in ("心宿二", "角宿一", "轩辕十四", "昴宿"):
+                self.assertEqual(any(target in name for name in names), enabled)
+                self.assertEqual(target + "没" in names, enabled)
+                self.assertEqual(target + "出" in names, enabled)
+                self.assertNotIn(target + "上中天", names)
+            for target in ("火星", "木星", "土星"):
+                self.assertIn(target + "上中天", names)
+            self.assertFalse(any("天狼" in name for name in names))
         for key in before:
             np.testing.assert_array_equal(data.tables[key].as_array(), before[key].as_array())
 
@@ -332,6 +435,27 @@ class CurveLabelTests(unittest.TestCase):
                 figure.clear()
         np.testing.assert_array_equal(*layouts)
 
+    def test_month_obstacles_match_drawn_glyphs_for_date_avoidance(self):
+        for dpi in (72, 300):
+            figure = Figure(figsize=(15, 15), dpi=dpi)
+            FigureCanvasAgg(figure)
+            try:
+                plot = _AlmanacPlot(dataset_fixture(2028), RenderOptions(
+                    moon=False, moonlight=False, background=False, lines=False,
+                    grid=False, eot=False, meridian_ra=False))
+                plot.draw(figure)
+                figure.canvas.draw()
+                artist = next(value for value in figure.axes[0].artists
+                              if isinstance(value, CurveLabels))
+                boxes = artist.month_obstacles(figure.canvas.get_renderer())
+                placed = [box.padded(-0.8 * dpi / 72).extents
+                          for text, group in artist.placed_labels if text.endswith("月")
+                          for box in group]
+                np.testing.assert_allclose([box.extents for box in boxes], placed,
+                                           rtol=0, atol=1e-8)
+            finally:
+                figure.clear()
+
     def test_eot_and_twilight_labels_at_both_ends_and_layer_switches(self):
         data = dataset_fixture()
         figure = Figure(figsize=(15, 15), dpi=72)
@@ -369,7 +493,7 @@ class CurveLabelTests(unittest.TestCase):
         FigureCanvasAgg(figure)
         try:
             with rc_context({"font.family": "Libertinus Sans"}):
-                plot = _AlmanacPlot(data, RenderOptions(moon=False, lines=False))
+                plot = _AlmanacPlot(data, RenderOptions(moon=False, lines=False, moonlight=False))
                 plot.draw(figure)
                 ax = figure.axes[0]
                 artist = next(a for a in ax.artists if isinstance(a, CurveLabels))

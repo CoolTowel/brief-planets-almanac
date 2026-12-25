@@ -80,6 +80,29 @@ class RenderBoundaryTests(unittest.TestCase):
         self.assertEqual(dusk_x[4], -4)
         self.assertEqual(dusk_x[6], -4)
 
+    def test_planet_style_preserves_events_and_does_not_mutate_tables(self):
+        data = dataset_fixture()
+        data.tables["rise"]["Mars"][4] = -999
+        data.tables["set"]["Jupiter"][8] = -10  # Outside the existing night mask.
+        original = {key: table.copy() for key, table in data.tables.items()}
+        plot = render._AlmanacPlot(data, render.RenderOptions(moon=False, stars=False))
+        ax = Mock()
+        plot.lines(ax)
+        expected = []
+        for event, bodies in (("rise", tuple(render.PLANET_COLORS)),
+                              ("transit", ("Mars", "Jupiter", "Saturn")),
+                              ("set", tuple(render.PLANET_COLORS))):
+            for body in bodies:
+                hours = np.asarray(original[event][body], dtype=float)
+                visible = (np.isfinite(hours) & (hours >= -6.2) & (hours <= 6.2)
+                           & (hours >= -12) & (hours < 12))
+                expected.append(np.where(visible, hours, np.nan))
+        for call, hours in zip(ax.plot.call_args_list, expected):
+            np.testing.assert_equal(call.args[0], hours)
+        for key, table in data.tables.items():
+            for column in table.colnames:
+                np.testing.assert_array_equal(table[column], original[key][column])
+
     def test_all_moon_calls_use_dataset_observer(self):
         data = dataset_fixture()
         plot = render._AlmanacPlot(data, render.RenderOptions(moon=False))
@@ -89,7 +112,9 @@ class RenderBoundaryTests(unittest.TestCase):
                 patch.object(render.astro, "NextMoonQuarter", return_value=after_end), \
                 patch.object(render.astro, "MoonPhase", return_value=90), \
                 patch.object(render, "draw_moon_symbol") as symbol:
-            plot.moons(Mock())
+            ax = Mock()
+            ax.patches = []
+            plot.moons(ax)
         # Two ordinary rise symbols after the new-moon rise and two set
         # symbols before its set are now intentionally suppressed.
         self.assertEqual(symbol.call_count, 2 * data.topo.days_in_year - 4)
@@ -104,6 +129,33 @@ class RenderBoundaryTests(unittest.TestCase):
         parameter = inspect.signature(draw_moon_symbol).parameters["obs"]
         self.assertEqual(parameter.kind, inspect.Parameter.KEYWORD_ONLY)
         self.assertIs(parameter.default, inspect.Parameter.empty)
+
+    def test_quarter_moon_light_faces_sun_on_descending_date_axis(self):
+        from matplotlib.figure import Figure
+
+        plot = render._AlmanacPlot(dataset_fixture(), render.RenderOptions())
+        fig = Figure()
+        ax = fig.subplots()
+        ax.set(xlim=(-12, 12), ylim=(365, 1), aspect=plot.y_scale)
+        ax.apply_aspect()
+        hour, day = 2, 160
+        center = ax.transData.transform((hour, day))
+        # Sample halfway to each limb in display coordinates (positive y is up).
+        radius = ax.transData.transform((hour + 0.13, day))[0] - center[0]
+        # In June 2027 the Sun is northwest of the first quarter Moon
+        # (right and up on the page), northeast of the last quarter Moon.
+        cases = ((Time.Make(2027, 6, 11, 10, 56, 43), 90, 1),
+                 (Time.Make(2027, 6, 27, 4, 54, 57), 270, -1))
+        for time, phase, sun_side in cases:
+            with self.subTest(phase=phase):
+                plot.moon_symbol(ax, time, phase, day, hour, quarter=True)
+                light, shadow = plot.moon_patch_groups[-1][:2]
+                for dx, dy in ((sun_side, 0), (0, 1)):
+                    offset = 0.5 * radius * np.array([dx, dy])
+                    self.assertTrue(light.contains_point(center + offset))
+                    self.assertFalse(shadow.contains_point(center + offset))
+                    self.assertFalse(light.contains_point(center - offset))
+                    self.assertTrue(shadow.contains_point(center - offset))
 
     def test_date_labels_cross_leap_day_and_year_boundary(self):
         data = dataset_fixture(2028)

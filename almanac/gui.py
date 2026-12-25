@@ -42,6 +42,7 @@ class AlmanacWindow:
         self.process = None
         self.messages = Queue()
         self.output_dir = None
+        self.run_dir = None
         root.title("日月行星年历")
         root.resizable(False, False)
         frame = ttk.Frame(root, padding=20)
@@ -58,7 +59,7 @@ class AlmanacWindow:
             entry = ttk.Entry(frame, textvariable=variable, width=24)
             entry.grid(row=row, column=1, sticky="ew", padx=(12, 0), pady=5)
             self.controls.append(entry)
-        check = ttk.Checkbutton(frame, text="启用恒星（天狼、织女等）", variable=self.stars)
+        check = ttk.Checkbutton(frame, text="启用恒星（心宿二、角宿一、轩辕十四、昴宿）", variable=self.stars)
         check.grid(row=3, column=0, columnspan=2, sticky="w", pady=8)
         self.controls.append(check)
         ttk.Label(frame, text="时区示例：+8、+05:30、-05:00；海拔 0 米。",
@@ -74,6 +75,9 @@ class AlmanacWindow:
         self.open_button = ttk.Button(frame, text="打开结果目录", command=self.open_output,
                                       state="disabled")
         self.open_button.grid(row=8, column=0, columnspan=2, sticky="ew")
+        self.edit_button = ttk.Button(frame, text="拖拽调整标签位置…", command=self.open_editor)
+        self.edit_button.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.controls.append(self.edit_button)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.poll)
 
@@ -94,6 +98,7 @@ class AlmanacWindow:
             messagebox.showerror("无法开始生成", str(exc), parent=self.root)
             return
         self.output_dir = None
+        self.run_dir = None
         self.open_button.state(["disabled"])
         for control in self.controls:
             control.state(["disabled"])
@@ -119,6 +124,8 @@ class AlmanacWindow:
                     self.status.set(value)
                     if value.startswith("PNG："):
                         self.output_dir = Path(value.split("：", 1)[1]).parent
+                    elif value.startswith("数据集："):
+                        self.run_dir = Path(value.split("：", 1)[1])
                 else:
                     self.process = None
                     self.progress.stop()
@@ -141,6 +148,23 @@ class AlmanacWindow:
             else:
                 subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open",
                                   str(self.output_dir)])
+
+    def open_editor(self):
+        """Open the editor in its own process, reusing the most recent dataset."""
+        from tkinter import messagebox
+
+        executable = Path(sys.executable)
+        if executable.name.lower() == "pythonw.exe":
+            executable = executable.with_name("python.exe")
+        command = [str(executable), str(PROJECT_ROOT / "main.py"), "edit-labels"]
+        if self.run_dir is not None:
+            command.extend(["--run-dir", str(self.run_dir)])
+        try:
+            subprocess.Popen(command, cwd=PROJECT_ROOT,
+                             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        except OSError as exc:
+            messagebox.showerror("无法打开编辑器", str(exc), parent=self.root)
 
     def close(self):
         """Keep an active generation visible until it completes."""

@@ -1,4 +1,4 @@
-"""The shared five-star catalogue used by calculation and plotting."""
+"""The shared four-target catalogue used by calculation and plotting."""
 from dataclasses import dataclass
 
 from ._vendor import astronomy
@@ -15,14 +15,19 @@ class StarDefinition:
     distance_light_years: float = 1000.0
 
 
-# Keep the original catalogue, precision and identifiers. Negative declinations
-# apply the sign to both degrees and arcminutes (the user-authorized correction).
+# SIMBAD ICRS positions at epoch J2000; RA is hours and declination is degrees.
+# Sources and exact sexagesimal inputs: README.md, "绘制目标与赤道坐标".
+# 昴宿 uses the catalogue centre of M45 as a single representative direction.
+# Keep the existing nominal 1000-light-year distance convention for all slots.
 STARS = (
-    StarDefinition(astronomy.Body.Star1, "轩辕十四", 10 + 8 / 60, 11 + 57 / 60),
-    StarDefinition(astronomy.Body.Star2, "大角", 14 + 15 / 60, 19 + 9 / 60),
-    StarDefinition(astronomy.Body.Star3, "织女", 18 + 36 / 60, 38 + 46 / 60),
-    StarDefinition(astronomy.Body.Star4, "北落师门", 22 + 57 / 60, -(29 + 37 / 60)),
-    StarDefinition(astronomy.Body.Star5, "天狼", 6 + 45 / 60, -(16 + 43 / 60)),
+    StarDefinition(astronomy.Body.Star1, "心宿二",
+                   16 + 29 / 60 + 24.45970 / 3600, -(26 + 25 / 60 + 55.2094 / 3600)),
+    StarDefinition(astronomy.Body.Star2, "角宿一",
+                   13 + 25 / 60 + 11.57937 / 3600, -(11 + 9 / 60 + 40.7501 / 3600)),
+    StarDefinition(astronomy.Body.Star3, "轩辕十四",
+                   10 + 8 / 60 + 22.31099 / 3600, 11 + 58 / 60 + 1.9516 / 3600),
+    StarDefinition(astronomy.Body.Star4, "昴宿",
+                   3 + 46 / 60 + 24.2 / 3600, 24 + 6 / 60 + 50 / 3600),
 )
 STAR_NAMES = tuple(star.body.name for star in STARS)
 

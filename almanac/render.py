@@ -19,6 +19,13 @@ EVENT_DASHES_POINTS = {
     "set": (8, 4),
     "transit": (),
 }
+PLANET_COLORS = {
+    "Mercury": "#48DBD0",  # Turquoise, shifted toward green against blue twilight.
+    "Venus": "#FFE24A",    # Clear gold, separated from Saturn's copper orange.
+    "Mars": "#FF6375",     # Vivid coral red with a cooler rose component.
+    "Jupiter": "#B77AF2",  # Saturated violet, as requested.
+    "Saturn": "#D68A45",   # Warm copper/earth orange.
+}
 
 
 @dataclass(frozen=True)
@@ -37,6 +44,8 @@ class RenderOptions:
     dpi: int = 300
     figsize: tuple[float, float] = (15, 15)
     overwrite: bool = False
+    moonlight: bool = True
+    label_positions: dict[str, float] | None = None
 
     def __post_init__(self):
         if isinstance(self.dpi, bool) or not isinstance(self.dpi, int) or self.dpi <= 0:
@@ -95,13 +104,20 @@ class _AlmanacPlot:
         self.sun_set = self.event("set", "Sun")
         self.min_set_hour = -int(-np.min(self.sun_set[:, 1])) - 1
         self.max_rise_hour = int(np.max(self.sun_rise[:, 1])) + 1
-        self.days_7 = np.arange(1, self.days, 7)
+        # Each row starts on its evening date: Sunday rows label Sunday night
+        # on the left and the following Monday morning on the right. Use real
+        # dates, including a Sunday on the last day of a common or leap year.
+        self.days_7 = np.array([
+            index for index, date in enumerate(self.topo.dates, start=1)
+            if date.weekday() == 6
+        ], dtype=int)
         self.lms = []
         self.curve_labels = []
         self.date_labels = []
         self.calendar_rules = []
         self.full_moon_patches = []
         self.moon_positions = []
+        self.moon_patch_groups = []
         if options.moon:
             for filename in ("lm1.txt", "lm2.txt", "lm3.txt"):
                 outline = np.loadtxt(ROOT / "data" / filename)
@@ -214,7 +230,7 @@ class _AlmanacPlot:
             events = self.event("twilight", name)
             events[~_event_valid(events[:, 1])] = np.nan
             ax.plot(events[:, 1], events[:, 0], zorder=1, lw=0.5,
-                    c=[0.75] * 3, ls=(0, (8, 5)))
+                    c=[0.75] * 3, ls="-")
 
     def plot_events(self, ax, event, bodies, colors, zorder, linewidth):
         from matplotlib import rcParams
@@ -235,27 +251,34 @@ class _AlmanacPlot:
             ax.plot(events[:, 1], events[:, 0], zorder=zorder, lw=linewidth, c=color,
                     linestyle=linestyle)
             if self.options.text:
-                for segment in split_visible_curve(events[:, ::-1]):
+                for segment_index, segment in enumerate(split_visible_curve(events[:, ::-1])):
                     inner_planet = body in ("Mercury", "Venus") and event in ("rise", "set")
                     side = (-1 if event == "rise" else 1) if inner_planet else 0
                     self.curve_labels.append(CurveLabel(
                         names[body] + suffix, segment, color,
                         vertical=body == "Venus", horizontal_side=side,
                         curve_linewidth=linewidth,
+                        planet=body in PLANET_COLORS,
+                        avoid_twilight=body in ("Mars", "Jupiter", "Saturn"),
+                        label_id=f"{event}:{body}:{segment_index}",
                     ))
 
     def lines(self, ax):
         planets = ("Mercury", "Venus", "Mars", "Jupiter", "Saturn")
-        colors = ("aqua", "darkorange", "firebrick", "mediumorchid", "gold")
+        colors = tuple(PLANET_COLORS[body] for body in planets)
         self.plot_events(ax, "rise", planets, colors, 5, 0.8)
         self.plot_events(ax, "transit", planets[2:], colors[2:], 6, 0.8)
         self.plot_events(ax, "set", planets, colors, 7, 0.8)
         if self.options.stars:
             self.plot_events(ax, "rise", STAR_NAMES, ["white"] * len(STAR_NAMES), 4, 0.5)
-            self.plot_events(ax, "transit", STAR_NAMES, ["white"] * len(STAR_NAMES), 4, 0.5)
+            self.plot_events(ax, "set", STAR_NAMES, ["white"] * len(STAR_NAMES), 4, 0.5)
 
     def annotations(self, ax):
-        """Add month and event lettering without changing any plotted samples."""
+        """Add and return the lettering artist, also exposing fixed month boxes.
+
+        The supplied axes receive month/event lettering without changing any
+        plotted samples. Missing font files raise FileNotFoundError.
+        """
         from .labels import CurveLabel, CurveLabels, split_visible_curve
 
         font_path = ROOT / "fonts" / "SourceHanSansSC-Regular.otf"
@@ -308,20 +331,46 @@ class _AlmanacPlot:
         # that have moved to another night. Do not reserve discarded symbols.
         obstacles = self.moon_positions if self.options.moon else []
         bounds = np.column_stack((self.sun_set[:, 0], self.sun_set[:, 1], self.sun_rise[:, 1]))
-        ax.add_artist(CurveLabels(labels, font_path, bounds, obstacles,
-                                  month_font_path=month_font_path))
+        twilight = []
+        if self.options.grid:
+            for name in ("Dusk", "Dawn"):
+                events = self.event("twilight", name)
+                events[~_event_valid(events[:, 1])] = np.nan
+                twilight.extend(split_visible_curve(events[:, ::-1]))
+        artist = CurveLabels(
+            labels, font_path, bounds, obstacles, month_font_path=month_font_path,
+            twilight=twilight, moon_patch_groups=self.moon_patch_groups,
+            positions=self.options.label_positions,
+        )
+        if self.options.label_positions is not None:
+            from .label_layout import validate_positions
+
+            validate_positions(self.options.label_positions, self.curve_labels)
+        self.lettering = artist
+        ax.add_artist(artist)
+        # Redraw only fixed calendar names above lunar patches (zorder 1000).
+        # Keep other curve lettering at its established layer and placement.
+        months_overlay = CurveLabels(
+            [label for label in labels if label.month], font_path, bounds,
+            month_font_path=month_font_path,
+        )
+        months_overlay.set_zorder(1002)
+        ax.add_artist(months_overlay)
+        return artist
 
     def moon_symbol(self, ax, time, phase, day, hour, *, quarter=False):
         # Reuse the actual symbol's patches, including its enlargement. Do not
         # recompute lunar phases/positions for date layout or move the symbol.
-        start = len(ax.patches) if quarter and phase == 180 else None
+        start = len(ax.patches)
         self.moon_positions.append((hour, day))
         draw_moon_symbol(ax=ax, time=time, lms=self.lms, moon_phase=phase,
                          day=day, hour=hour, obs=self.obs,
                          y_zoom_factor=1 / self.y_scale,
                          zoom_factor=0.1 if quarter else 0.075, mares=quarter)
-        if start is not None:
-            self.full_moon_patches.append(tuple(ax.patches[start:]))
+        patches = tuple(ax.patches[start:])
+        self.moon_patch_groups.append(patches)
+        if quarter and phase == 180:
+            self.full_moon_patches.append(patches)
 
     def _phase_matched_moon_event(self, events, time, direction, target_phase):
         """Compare the lunar phases of the adjacent before/after events.
@@ -424,8 +473,16 @@ class _AlmanacPlot:
             ax.plot([0, 0], [1, self.days], color="white", lw=0.5, zorder=1)
         if options.text:
             self.text(ax)
+            for text, _, _ in self.date_labels:
+                text.set_zorder(1001)
         if options.background:
-            ax.imshow(getbackground(self.dataset.arrays["sun_alts"]), zorder=-2,
+            lunar_inputs = {}
+            if options.moonlight:
+                from .moonlight import compute_moonlight_inputs
+
+                moon_alts, fraction = compute_moonlight_inputs(self.topo)
+                lunar_inputs = {"moon_alts": moon_alts, "illuminated_fraction": fraction}
+            ax.imshow(getbackground(self.dataset.arrays["sun_alts"], **lunar_inputs), zorder=-2,
                       extent=[-12, 12, self.days + 0.5, 0.5])
         if options.grid:
             self.grid(ax)
@@ -442,9 +499,10 @@ class _AlmanacPlot:
             from .date_layout import DateLayout
 
             bounds = np.column_stack((self.sun_set[:, 0], self.sun_set[:, 1], self.sun_rise[:, 1]))
+            lettering = self.annotations(ax)
             ax.add_artist(DateLayout(self.date_labels, self.calendar_rules,
-                                     self.full_moon_patches, bounds, self.month_width))
-            self.annotations(ax)
+                                     self.full_moon_patches, bounds, self.month_width,
+                                     month_labels=lettering))
         if not options.background:
             fig.set_facecolor("grey")
 

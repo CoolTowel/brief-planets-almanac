@@ -1,5 +1,6 @@
 """Date layout uses rendered moon geometry and leaves calendar values intact."""
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -7,8 +8,11 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
 from matplotlib.patches import Ellipse
+from matplotlib.transforms import Bbox
 
-from almanac.date_layout import DateLayout, DATE_RAISE_POINTS
+from almanac.date_layout import (
+    DateLayout, DATE_MAX_VERTICAL_ADJUSTMENT_POINTS, DATE_RAISE_POINTS,
+)
 from almanac.render import ROOT, RenderOptions, _AlmanacPlot
 from tests.test_render import dataset_fixture
 
@@ -77,7 +81,7 @@ class DateLayoutTests(unittest.TestCase):
                 finally:
                     figure.clear()
 
-    def test_raise_horizontal_avoidance_rule_gap_and_repeat_draw(self):
+    def test_raise_without_moon_avoidance_rule_gap_and_repeat_draw(self):
         figure = Figure(figsize=(15, 15), dpi=72)
         FigureCanvasAgg(figure)
         try:
@@ -99,8 +103,8 @@ class DateLayoutTests(unittest.TestCase):
             actual = date.get_transform().transform(date.get_position())
             self.assertEqual(date.get_position(), (-6.2, 120.5))
             self.assertAlmostEqual(actual[1] - original[1], DATE_RAISE_POINTS)
-            self.assertLess(actual[0], original[0])
-            self.assertFalse(box.overlaps(moon.get_window_extent(renderer)))
+            self.assertAlmostEqual(actual[0], original[0])
+            self.assertTrue(box.overlaps(moon.get_window_extent(renderer)))
             xy = ax.transData.transform(np.column_stack((line.get_xdata(), line.get_ydata())))
             for start, end in zip(xy[:-1], xy[1:]):
                 if np.isfinite([start, end]).all():
@@ -130,6 +134,47 @@ class DateLayoutTests(unittest.TestCase):
             self.assertEqual(plot.full_moon_patches, [(ax.patches[2],)])
         finally:
             figure.clear()
+
+    def test_crowded_month_uses_bounded_display_shift_without_changing_date(self):
+        for dpi in (72, 300):
+            with self.subTest(dpi=dpi):
+                figure = Figure(figsize=(15, 15), dpi=dpi)
+                FigureCanvasAgg(figure)
+                try:
+                    ax = figure.subplots()
+                    ax.set_xlim(-8, 8)
+                    ax.set_ylim(365, 1)
+                    ax.set_aspect(1 / 14)
+                    text = ax.text(-6.2, 179.5, "28", ha="center", va="center",
+                                   fontproperties=FontProperties(
+                                       fname=str(ROOT / "fonts/SourceHanSansSC-Regular.otf"), size=9))
+                    layout = DateLayout([(text, 179, -1)], [], [],
+                                        np.array([[1, -6, 6], [365, -6, 6]]), 0.8)
+                    ax.add_artist(layout)
+                    figure.canvas.draw()
+                    renderer = figure.canvas.get_renderer()
+                    scale = dpi / 72
+                    ink = layout.ink_box(text, renderer)
+                    # A thin glyph obstacle spans the whole date band. There
+                    # is no horizontal solution, but a small upward shift fits.
+                    band_x = ax.transData.transform([[-6.8, 179], [-6, 179]])[:, 0]
+                    month_box = Bbox.from_extents(band_x[0], ink.y0 - 0.2 * scale,
+                                                  band_x[1], ink.y0 + 0.2 * scale)
+                    layout.month_labels = SimpleNamespace(month_obstacles=lambda _: [month_box])
+                    figure.canvas.draw()
+                    moved = layout.ink_box(text, renderer)
+                    self.assertFalse(moved.overlaps(month_box))
+                    self.assertEqual(text.get_text(), "28")
+                    self.assertEqual(text.get_position(), (-6.2, 179.5))
+                    _, _, dy = layout.adjustments[0]
+                    self.assertGreater(dy, 0)
+                    self.assertLessEqual(dy, DATE_MAX_VERTICAL_ADJUSTMENT_POINTS)
+                    before = moved.extents.copy()
+                    figure.canvas.draw()
+                    np.testing.assert_allclose(layout.ink_box(text, renderer).extents, before,
+                                               rtol=0, atol=1e-10)
+                finally:
+                    figure.clear()
 
 
 if __name__ == "__main__":

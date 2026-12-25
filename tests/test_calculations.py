@@ -9,7 +9,7 @@ from almanac._vendor import astronomy
 from almanac.calculations import (
     TABLE_COLUMNS, compute_ephemeris, compute_eot, compute_sun_alts,
 )
-from almanac.stars import STARS, STAR_NAMES, register_stars
+from almanac.stars import STARS, STAR_NAMES
 from almanac.topo import TopoContext
 
 
@@ -41,21 +41,41 @@ class CalculationTests(unittest.TestCase):
         self.assertEqual(later.shape, (365,))
         np.testing.assert_array_equal(values,compute_eot(topo))
 
-    def test_catalogue_ids_and_negative_declination_correction(self):
-        self.assertEqual(STAR_NAMES,tuple(f"Star{i}" for i in range(1,6)))
-        self.assertEqual(STARS[3].dec,-(29+37/60))
-        self.assertEqual(STARS[4].dec,-(16+43/60))
-        register_stars()
-        observer = astronomy.Observer(40,116,40)
-        noon = astronomy.Time.Make(2026,1,1,12-116/15,0,0)
-        corrected = astronomy.SearchRiseSet(
-            astronomy.Body.Star5,observer,astronomy.Direction.Rise,noon,1)
-        astronomy.DefineStar(astronomy.Body.Star5,6+45/60,-16+43/60,1000)
-        old = astronomy.SearchRiseSet(
-            astronomy.Body.Star5,observer,astronomy.Direction.Rise,noon,1)
-        register_stars()
-        self.assertGreater((corrected.ut-old.ut)*1440,5)
-        self.assertLess((corrected.ut-old.ut)*1440,6)
+    def test_catalogue_ids_and_requested_target_events(self):
+        self.assertEqual(STAR_NAMES, tuple(f"Star{i}" for i in range(1, 5)))
+        self.assertEqual(tuple(star.name for star in STARS),
+                         ("心宿二", "角宿一", "轩辕十四", "昴宿"))
+        # Independent sexagesimal reference inputs from the documented sources.
+        # Check table-to-target mapping through the real engine, including
+        # negative declinations, leap day and missing events at high latitude.
+        references = (
+            ("Star1", (16, 29, 24.45970), -1, (26, 25, 55.2094)),
+            ("Star2", (13, 25, 11.57937), -1, (11, 9, 40.7501)),
+            ("Star3", (10, 8, 22.31099), 1, (11, 58, 1.9516)),
+            ("Star4", (3, 46, 24.2), 1, (24, 6, 50)),
+        )
+        for latitude in (40, 80):
+            topo = TopoContext(2024, 480, latitude, 0)
+            noon = topo.noon(60)
+            window = SimpleNamespace(year=2024, days_in_year=1,
+                                     observer=topo.observer, noon=lambda day: noon)
+            tables = compute_ephemeris(window)
+            for name, ra, sign, dec in references:
+                astronomy.DefineStar(
+                    astronomy.Body.Star7, sum(v / 60 ** i for i, v in enumerate(ra)),
+                    sign * sum(v / 60 ** i for i, v in enumerate(dec)), 1000,
+                )
+                for key, direction in (("rise", astronomy.Direction.Rise),
+                                       ("set", astronomy.Direction.Set)):
+                    event = astronomy.SearchRiseSet(
+                        astronomy.Body.Star7, topo.observer, direction, noon, 1)
+                    expected = -999 if event is None else (event.ut - noon.ut) * 24 - 12
+                    self.assertEqual(tables[key][name][0], expected)
+                transit = astronomy.SearchHourAngle(
+                    astronomy.Body.Star7, topo.observer, 0, noon, direction=1).time
+                expected = ((transit.ut - noon.ut) * 24 - 12
+                            if transit.ut - noon.ut < 1 else -999)
+                self.assertEqual(tables["transit"][name][0], expected)
 
     def test_two_night_calculation_matches_direct_search(self):
         topo = TopoContext(2027,480,40,0)
@@ -75,7 +95,7 @@ class CalculationTests(unittest.TestCase):
         second = SmallWindow(TopoContext(2024,-300,-30,100))
         initial = compute_ephemeris(first)
         different = compute_ephemeris(second)
-        astronomy.DefineStar(astronomy.Body.Star5,0,0,1)
+        astronomy.DefineStar(astronomy.Body.Star4,0,0,1)
         repeated = compute_ephemeris(first)
         for key in initial:
             for column in initial[key].colnames:

@@ -17,6 +17,9 @@ __pycache__/
 /.codex/
 .ipynb_checkpoints/
 
+# Local LAN server, launch scripts and logs
+/.lan-server/
+
 # Generated datasets and rendered output (retain historical data assets)
 /data/runs/
 /output/

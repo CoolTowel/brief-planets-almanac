@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>行星年历 · Planetary Almanac</title>
+<style>
+:root{color-scheme:light;--ink:#151e26;--sub:#586875;--blue:#185a80;--rule:#d6dfe4}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--ink);font:14px/1.6 "Microsoft YaHei","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;background:none;border:0;padding:0}
+button:disabled{opacity:.42;cursor:default}
+button:not(:disabled):hover,a:hover{color:var(--blue)}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+a{color:inherit;text-underline-offset:3px}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+h1,h2,p{margin:0}
+:root{--chart-font:"Almanac Sans","Source Han Sans SC","Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif}
+h1,#chartName,#subtitle,.legend,.key-lines{font-family:var(--chart-font)}
+h1{font-size:27px;letter-spacing:.12em;line-height:1.3}
+h2{font-size:15px;letter-spacing:.06em}
+.wrap{width:min(1350px,93%);margin:auto}
+header{border-bottom:1px solid var(--rule)}
+.bar,.row,.tools,.coords,.legend,.toggle,.dash,.caption,.actions,.layers,.key-lines{display:flex;align-items:center}
+.bar,.row,.caption,.layers,.key-lines{justify-content:space-between}
+.bar{height:72px}
+.tools{gap:25px}
+.outline{border:1px solid #9aadb9;border-radius:4px;padding:6px 16px}
+.outline:hover,.actions button:hover{background:#f1f6f9}
+main{display:grid;grid-template-columns:264px minmax(0,1fr);align-items:start;padding:28px 0 40px}
+aside{padding:0 28px 0 0;position:sticky;top:20px}
+#settings h2,.key h2{padding-bottom:10px;border-bottom:1px solid var(--rule)}
+.field{margin-top:20px}
+.field>span:first-child,.field>.row:first-child{display:flex;margin-bottom:7px;align-items:center;font-size:14px}
+#manual{color:var(--blue);font-size:13px}
+#manual:hover{text-decoration:underline}
+.control,.segments,.coords input{border:1px solid #becbd3;border-radius:4px;width:100%;height:40px;background:white}
+.control{display:flex;align-items:center}
+.control:focus-within{border-color:var(--blue)}
+input{min-width:0;width:100%;border:none;background:transparent;padding:0 11px;height:100%}
+.control input:focus-visible{outline:none}
+input[type=number]{appearance:textfield}
+input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{appearance:none}
+.control button{flex:none;width:38px;height:100%;color:var(--sub)}
+#year{text-align:center;font-size:16px}
+#place{position:relative}
+#results{position:absolute;z-index:4;top:44px;left:0;right:0;background:#fff;border:1px solid var(--rule);box-shadow:0 4px 12px #12314318;border-radius:4px;max-height:310px;overflow:auto}
+#results button{width:100%;display:block;text-align:left;padding:10px 12px;border-bottom:1px solid #e1e9ec}
+#results button:hover,#results button:focus{background:#f0f6fa}
+#results small{display:block;color:var(--sub)}
+#results p{padding:12px;color:var(--sub);font-size:13px}
+.note{color:var(--sub);font-size:12px;margin-top:6px}
+.coords{gap:8px}
+.coords label{font-size:12px;color:var(--sub)}
+.coords input{margin-top:5px;padding:0 7px;color:var(--ink);font-size:14px}
+.segments{display:flex;border:0}
+.segments label{position:relative;flex:1;color:var(--sub)}
+.segments input{position:absolute;opacity:0;width:100%;height:100%;margin:0;inset:0;cursor:pointer;z-index:1}
+.segments span{display:grid;place-items:center;height:100%;border:1px solid #becbd3;font-size:14px;pointer-events:none}
+.segments label:first-child span{border-radius:4px 0 0 4px}
+.segments label:last-child span{border-radius:0 4px 4px 0;margin-left:-1px}
+.segments input:checked+span{position:relative;background:#edf6fb;color:#114f75;border-color:#5985a2;font-weight:600}
+.segments input:focus-visible+span{outline:2px solid var(--blue);outline-offset:2px}
+.layers{margin-top:20px;gap:24px;justify-content:flex-start}
+.toggle{cursor:pointer;gap:8px}
+.toggle input{width:16px;height:16px;accent-color:var(--blue);margin:0;cursor:pointer}
+#advanced{grid-column:1/-1;margin-top:16px}
+#advanced summary{color:var(--blue);cursor:pointer}
+#advanced .toggle{margin-top:10px}
+#advanced .note{line-height:1.65}
+#generate{width:100%;background:var(--blue);height:42px;font-weight:500;color:white;border-radius:4px;margin-top:22px;letter-spacing:.08em}
+#generate:hover{background:#154967;color:white}
+#error{margin-top:10px;font-size:13px;color:#a13122}
+.key{margin-top:32px}
+.key-lines{align-items:flex-start;margin-top:16px;gap:8px;color:var(--sub)}
+.dash{flex-direction:column;gap:4px;font-size:13px}
+.dash svg{width:42px;stroke-width:1.2;stroke-linecap:butt}
+.key p{line-height:1.9;margin:18px 0 0;font-size:13px}
+#board{position:relative;min-width:0;background:#fff;border-left:1px solid var(--rule)}
+#board.expanded{position:fixed;inset:0;z-index:5;overflow:auto;border:0}
+#board.expanded .chart-top{position:sticky;top:0;z-index:3;padding-top:14px;border-bottom:1px solid var(--rule)}
+.chart-top{background:#fff;padding:0 4.6% 4px}
+.chart-top .row{gap:10px}
+#chartName{font-size:23px;letter-spacing:.025em;overflow-wrap:anywhere}
+#subtitle{color:var(--sub);font-size:13px;margin-top:3px;display:flex;gap:0 16px;flex-wrap:wrap}
+.actions{gap:3px;flex:none;color:#334553}
+.actions button{height:32px;min-width:32px;border-radius:3px}
+#scale{font-size:13px;width:46px}
+#expand{margin-left:8px;border:1px solid #c7d1d7}
+.legend{gap:4px 20px;flex-wrap:wrap;padding:10px 0 8px;color:var(--sub);border-bottom:1px solid var(--rule)}
+.legend button{font-size:13px;gap:6px;min-height:26px;border-bottom:2px solid transparent}
+.legend button::before,#readout i{content:"";width:16px;height:2px;background:var(--dot)}
+.legend button.dim{opacity:.55}
+.legend button:hover,.legend button[aria-pressed=true]{color:var(--ink);opacity:1}
+.legend button[aria-pressed=true]{border-color:var(--dot);font-weight:600}
+#viewport{overflow:auto;position:relative}
+#sheet{position:relative}
+canvas{display:block;width:100%;cursor:crosshair}
+#busy{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;flex-direction:column;background:white;color:var(--sub);gap:14px;text-align:center}
+progress{height:3px;width:min(260px,70%);border:0;accent-color:var(--blue)}
+progress::-webkit-progress-bar{background:#e1ebf1}
+progress::-webkit-progress-value{background:var(--blue)}
+#plot{position:relative}
+#plot.loading{height:clamp(360px,56vh,680px);overflow:hidden}
+#marker{height:1px;position:absolute;left:0;right:0;background:#fff;mix-blend-mode:difference;pointer-events:none}
+#readout{position:fixed;pointer-events:none;z-index:6;border:1px solid #bfcdd6;border-radius:5px;background:#fff;padding:13px 15px;box-shadow:0 5px 18px #11273826;width:min(290px,96vw);font-size:12px}
+#readout strong{font-size:14px}
+#readout table{width:100%;text-align:right;border-collapse:collapse;margin:6px 0;font-variant-numeric:tabular-nums}
+#readout td{padding:2px 0}
+#readout td:first-child{text-align:left}
+#readout tr:first-child{color:var(--sub)}
+#readout tr:nth-child(3){border-bottom:1px solid var(--rule)}
+#readout i{display:inline-block;width:10px;vertical-align:middle;margin-right:5px}
+.caption{padding:12px 0;margin:0 4.6%;border-top:1px solid var(--rule);color:var(--sub);font-size:12px;gap:12px;flex-wrap:wrap}
+#wide{color:var(--sub);margin-top:10px;font-size:13px}
+dialog{background:#fff;border:1px solid var(--rule);border-radius:6px;max-width:min(480px,92vw);padding:24px;color:var(--ink)}
+dialog::backdrop{background:#1c2b3955}
+dialog p{margin-top:14px;line-height:1.8}
+[hidden]{display:none!important}
+@media(max-width:1120px){
+    main{grid-template-columns:238px minmax(0,1fr)}
+    aside{padding-right:20px}
+    .legend{gap:3px 12px}
+    .legend button::before{width:14px}
+}
+@media(max-height:930px){aside:has(details[open]){position:static}}
+@media(max-height:810px){aside{position:static}}
+@media(max-width:840px){
+    main{grid-template-columns:1fr;padding-top:16px}
+    aside{display:contents}
+    form{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px;padding:0 3% 20px}
+    form h2,#error,#generate{grid-column:1/-1}
+    .field,#generate{margin:0;min-width:0}
+    .layers{justify-content:space-around;gap:8px;margin:0}
+    #advanced{margin:0}
+    .key{grid-row:3;margin:12px 4% 0}
+    .key-lines{justify-content:flex-start;gap:20px}
+    .dash{flex-direction:row;gap:6px}
+    #results{min-width:230px}
+    #place{z-index:2}
+    .bar{height:60px;padding:0 3%}
+    h1{font-size:22px}
+    .tools{gap:14px;font-size:13px}
+    .outline{padding:6px 10px}
+    #board{border:0;border-top:1px solid var(--rule)}
+    .chart-top{padding-top:15px}
+    #chartName{font-size:19px}
+    #subtitle{font-size:12px}
+    .caption{padding:12px 0}
+}
+@media(max-width:550px){
+    .wrap{width:100%}
+    .bar,form{padding-inline:4%}
+    form{gap:12px;grid-template-columns:minmax(0,1fr) 114px}
+    #settings h2,#help svg{display:none}
+    .field:nth-of-type(3),.layers{grid-column:1/-1}
+    .field:has(#manualFields:not([hidden])){grid-column:1/-1}
+    .field:has(#manualFields:not([hidden]))+.field{grid-column:1/-1}
+    #manual{font-size:12px}
+    #loc{font-size:11px}
+    .control button{width:27px}
+    input{padding:0 5px}
+    .layers{justify-content:flex-start;gap:24px}
+    .legend{gap:0 6px;justify-content:space-between}
+    .legend button::before{width:10px}
+    .legend button{font-size:12px;gap:4px}
+    .actions{gap:0}
+    .actions button{min-width:26px}
+    #expand{margin-left:3px}
+    .dash svg{width:32px}
+    #readout{font-size:11px}
+    .caption{font-size:11px}
+}
+@media(max-width:375px){
+    .legend{display:grid;grid-template-columns:repeat(4,1fr)}
+    .legend button{justify-content:flex-start}
+}
+@media print{
+    @page{margin:0}
+    header,aside,form,.key,.chart-top,.caption,#readout,#marker{display:none!important}
+    main.wrap,#board,#board.expanded,#viewport{display:block;position:static;width:100%;border:0;padding:0;overflow:visible}
+    #sheet{width:100%!important}
+    canvas{max-height:100vh;object-fit:contain}
+}
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+<symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+</svg>
+<header>
+<div class="wrap bar">
+    <h1>行星年历</h1>
+    <div class="tools">
+        <button id="help" aria-label="读图指南"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 17h.01"/></svg><span>读图指南</span></button>
+        <button id="save" class="outline" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出 PNG</button>
+    </div>
+</div>
+</header>
+<main class="wrap">
+<aside>
+<form id="settings">
+    <h2>观测设置</h2>
+    <div class="field">
+        <div class="row"><label for="city" id="placeLabel">观测地点</label><button type="button" id="manual">输入经纬度</button></div>
+        <div id="place">
+            <div class="control">
+                <input id="city" type="search" autocomplete="off" placeholder="输入城市名称" value="北京" aria-controls="results">
+                <button type="button" id="search" aria-label="搜索城市"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button>
+            </div>
+            <div id="results" aria-live="polite" hidden></div>
+        </div>
+        <div class="coords" id="manualFields" hidden>
+            <label>纬度 ° N<input type="number" id="lat" min="-90" max="90" step="any" required disabled></label>
+            <label>经度 ° E<input type="number" id="lon" min="-180" max="180" step="any" required disabled></label>
+        </div>
+        <p class="note" id="loc"></p>
+    </div>
+    <div class="field">
+        <span><label for="year">观测年份</label></span>
+        <div class="control">
+            <button type="button" id="prev" aria-label="上一年"><svg><use href="#minus"/></svg></button>
+            <input id="year" type="number" required min="2" max="9998" step="1">
+            <button type="button" id="next" aria-label="下一年"><svg><use href="#plus"/></svg></button>
+        </div>
+    </div>
+    <div class="field">
+        <span>时间标准</span>
+        <div class="segments">
+            <label><input type="radio" name="clock" id="east" checked><span>东八区</span></label>
+            <label><input type="radio" name="clock" id="local"><span>当地平时</span></label>
+        </div>
+        <p class="note" id="timeNote"></p>
+    </div>
+    <div class="layers">
+        <label class="toggle"><input type="checkbox" id="stars" checked>恒星</label>
+        <label class="toggle"><input type="checkbox" id="light" checked>月光色罩</label>
+    </div>
+    <details id="advanced">
+        <summary>高级设置</summary>
+        <label class="toggle"><input type="checkbox" id="lowerTransit" aria-describedby="approximation">太阳下中天</label>
+        <p class="note" id="approximation">由午夜太阳时角估算，显示近似时刻。</p>
+        <label class="toggle"><input type="checkbox" id="meridianRa">上中天赤经刻度</label>
+    </details>
+    <button type="submit" id="generate">生成年历</button>
+    <p role="alert" id="error" hidden></p>
+</form>
+<section class="key">
+    <h2>线型图例</h2>
+    <div class="key-lines">
+        <div class="dash"><svg viewBox="0 0 44 18"><path d="M1 9h42" stroke-dasharray="8 3 1 3"/></svg>升起</div>
+        <div class="dash"><svg viewBox="0 0 44 18"><path d="M1 9h42"/></svg>上中天</div>
+        <div class="dash"><svg viewBox="0 0 44 18"><path d="M1 9h42" stroke-dasharray="9 5"/></svg>落下</div>
+    </div>
+    <p class="note">点击行星名称可突出显示对应曲线。将指针移到图上或轻触日期行，查看当夜时刻表。</p>
+</section>
+</aside>
+<section id="board">
+    <div class="chart-top">
+        <div class="row">
+            <div><h2 id="chartName">行星年历</h2><p id="subtitle"></p></div>
+            <div class="actions">
+                <button id="smaller" aria-label="缩小"><svg><use href="#minus"/></svg></button>
+                <button id="scale" title="还原比例">100%</button>
+                <button id="larger" aria-label="放大"><svg><use href="#plus"/></svg></button>
+                <button id="expand" aria-label="展开图表"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+            </div>
+        </div>
+        <div class="legend" id="legend" aria-label="突出显示行星"></div>
+        <p id="wide" hidden>此地部分日期无法在当前时间标准下显示完整的日落至日出区间，图中已包含全天，灰蓝色为白昼。</p>
+    </div>
+    <div id="plot" class="loading">
+        <div id="viewport"><div id="sheet">
+            <canvas id="chart" aria-label="全年行星出没和上中天图"></canvas>
+            <div id="marker" hidden></div>
+        </div></div>
+        <div id="busy" role="status"><span id="stage">正在准备年历…</span><progress max="1" value="0" id="progress"></progress></div>
+    </div>
+    <div class="caption"><span>每行从当日正午至次日正午</span><span><a href="https://github.com/cosinekitty/astronomy" target="_blank" rel="noopener">Astronomy Engine</a> · 城市数据由 <a href="https://open-meteo.com/en/docs/geocoding-api" target="_blank" rel="noopener">Open-Meteo</a> / GeoNames 提供</span></div>
+</section>
+</main>
+<div id="readout" hidden></div>
+<dialog id="guide">
+    <div class="row"><h2>读图指南</h2><button id="closeGuide" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    <p><strong>日期与时刻</strong>　从上到下为一月至十二月。左右两侧分别标注周日和次日周一的日期。上下两侧用 12 小时制标时，午夜竖线处的 12 为次日零点，左为午后，右为次日上午。逐夜时刻表采用 24 小时制， “+” 表示次日，“—” 表示该行内无事件或未计算该项。</p>
+    <p><strong>观测地点</strong>　东八区固定采用 UTC+8。当地平时以经度每 15° 折合一小时，东正西负，不使用夏令时或城市法定时区。图中 UTC 偏移量四舍五入到分钟，计算仍使用所选地点的完整经度。</p>
+    <p><strong>天体曲线</strong>　点划线表示升起，虚线表示落下，实线表示上中天。水星、金星和四组白色恒星曲线仅绘制出没。灰线表示天文昏影终和晨光始。</p>
+    <p><strong>月相与夜空</strong>　月相符号沿月出、月落排列。月光色罩仅示意相对亮度。深蓝色表示夜空，蓝色渐变表示晨昏蒙影。</p>
+    <p><strong>高级设置</strong>　太阳下中天曲线与上中天赤经刻度默认关闭，可单独开启。白色曲线用 12 小时减去午夜太阳时角，估算太阳下中天相对午夜的时间偏移。地点偏离标准经线时，该近似值包含经度偏移。午夜竖线旁的赤经刻度以小时为单位。</p>
+</dialog>
+<script src="astronomy.browser.min.js"></script>
+<script src="ephemeris.js"></script>
+<script src="maria.js"></script>
+<script src="sky.js"></script>
+<script src="glyphs.js"></script>
+<script src="lettering.js"></script>
+<script src="chart.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
